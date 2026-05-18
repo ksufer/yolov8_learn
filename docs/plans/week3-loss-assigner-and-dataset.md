@@ -185,9 +185,9 @@ git commit -m "data: freeze dataset v1 (N images, M boxes)"
 
 **v1 冻结后，Week 4 的 baseline 训练必须基于这个版本**。任何补标都开 `v2`，不混在 v1 里。
 
-### 8. 打包上传 AutoDL
+### 8. 打包上传 Google Drive
 
-> 本节是「云训-本部」架构的关键一步。Week 4 起训练在云端跑，必须先把数据搬上去。
+> 本节是「Colab 训练-本部署」架构的关键一步。Week 4 起训练在 Colab 跑，必须先把数据搬到 Google Drive。
 
 #### 8.1 打包脚本 `scripts/pack_dataset.py`
 
@@ -228,39 +228,44 @@ if __name__ == "__main__":
     main()
 ```
 
-#### 8.2 上传
+#### 8.2 上传到 Google Drive
 
-打开 AutoDL 实例（开机），用以下任一方式上传 tar.gz 到 `/root/autodl-tmp/`：
+本地打包完成后，将 `tar.gz` 上传到 Google Drive：
 
-| 方式 | 适用 | 命令 |
+| 方式 | 适用 | 操作 |
 |------|------|------|
-| **AutoDL 网页文件传输**（最简单） | <8GB | 控制台 → 实例 → 文件传输 → 拖拽上传 |
-| **scp** | 任意大小 | `scp -P <PORT> data/yolo_dataset_v1.tar.gz root@<HOST>:/root/autodl-tmp/` |
-| **rsync** | 增量更新 | `rsync -avzP -e "ssh -p <PORT>" data/yolo_dataset_v1.tar.gz root@<HOST>:/root/autodl-tmp/` |
-| **阿里云盘**（最快） | 大文件 | 本地上传到云盘 → AutoDL 实例装 `aliyunpan` 客户端下载 |
+| **浏览器直接上传**（最简单） | <5GB | drive.google.com → 拖拽 tar.gz 到 `MyDrive/yolov8_learn/data/` |
+| **rclone**（推荐，支持断点续传） | 任意大小 | `rclone copy data/yolo_dataset_v1.tar.gz gdrive:yolov8_learn/data/` |
 
-#### 8.3 云端解压 + 校验
+> 如果还没配置 rclone，参考：`rclone config` → 选 Google Drive → OAuth 授权一次即可。
 
-SSH 进 AutoDL 实例：
+#### 8.3 Colab 内解压 + 校验
 
-```bash
-cd /root/autodl-tmp
-sha256sum -c <(cat /root/autodl-tmp/yolov8_learn/data/yolo_dataset_v1.sha256)  # 校验
-tar -xzf yolo_dataset_v1.tar.gz
-ls yolo_dataset/  # 验证：images/ labels/ splits/
+在 `notebooks/week3_dataset.ipynb` 中运行（Drive 已挂载）：
 
-# 校对哈希值与本地是否一致
-find yolo_dataset/labels -name "*.txt" | sort | xargs sha256sum | sha256sum
-# 应与本地 data/yolo_dataset/VERSION.txt 内容一致
+```python
+import os
+
+DRIVE_ROOT = '/content/drive/MyDrive/yolov8_learn'
+TAR = f'{DRIVE_ROOT}/data/yolo_dataset_v1.tar.gz'
+SHA = f'{DRIVE_ROOT}/data/yolo_dataset_v1.sha256'
+
+# 从 Drive 解压到 /content/（提升训练 IO 速度）
+if not os.path.exists('/content/yolo_dataset'):
+    !tar -xzf {TAR} -C /content/
+
+# 校验哈希
+!sha256sum -c {SHA}
+!ls /content/yolo_dataset/  # 期望: images/ labels/ splits/
 ```
 
-#### 8.4 修改 `configs/data.yaml` 为相对路径
+#### 8.4 `configs/data.yaml` — Colab 路径写法
 
-为了同时支持本地和云端，把 `path` 改为相对路径或环境变量：
+训练时数据解压到 `/content/yolo_dataset`（Drive IO 太慢，必须先解压到本地 SSD）：
 
 ```yaml
 # configs/data.yaml
-path: ../yolo_dataset    # 相对于 yolov8_learn/ 父目录
+path: /content/yolo_dataset    # Colab 内的解压路径
 train: images/train
 val: images/val
 test: images/test
@@ -274,43 +279,47 @@ names:
   4: wire_broken
 ```
 
-云端目录结构：
+> **注意**：`data.yaml` 的 `path` 是 Colab 内路径，本地跑时需改回本地绝对路径。Week 4 的训练 notebook 会在 cell 中自动用 `sed` 替换。
 
+#### 8.5 Colab smoke test（1 epoch，2 分钟，验证数据集可加载）
+
+```python
+from ultralytics import YOLO
+
+DRIVE_ROOT = '/content/drive/MyDrive/yolov8_learn'
+
+model = YOLO('yolov8n.pt')
+model.train(
+    data='/content/yolo_dataset/data.yaml',
+    epochs=1,
+    imgsz=640,
+    batch=16,
+    device=0,
+    project=f'{DRIVE_ROOT}/runs',
+    name='smoke_test_w3',
+)
+print("smoke test passed!")
 ```
-/root/autodl-tmp/
-├── yolo_dataset/         ← 解压后的数据集
-│   ├── images/
-│   └── labels/
-└── yolov8_learn/         ← git clone 的仓库
-    └── configs/data.yaml ← path 指向 ../yolo_dataset
-```
 
-#### 8.5 本地小校验（5 分钟）
-
-云端跑一次最短训练，确认数据集能加载：
-
-```bash
-cd /root/autodl-tmp/yolov8_learn
-yolo train data=configs/data.yaml model=yolov8n.pt epochs=1 imgsz=640 batch=8 device=0
-```
-
-只要不报"label 文件找不到"、"类别 id 超 nc"，数据集就 OK。然后关机，Week 4 再正式训。
+只要不报"label 文件找不到"、"类别 id 超 nc"，数据集就 OK。Session 用完关闭即可，Week 4 再正式训。
 
 **v1 冻结后，Week 4 的 baseline 训练必须基于这个版本**。任何补标都开 `v2`，不混在 v1 里。
 
 ## 输出物（DoD）
 
 - [ ] `docs/03-loss-and-assigner.md`（含 TaskAlignedAssigner 流程图）
+- [ ] `notebooks/week3_dataset.ipynb` 完成（数据集构建 + Colab 解压 + smoke test）
 - [ ] `scripts/convert_to_yolo.py` + 单元测试
 - [ ] `scripts/split_dataset.py` + 单元测试
 - [ ] `scripts/dataset_stats.py` + 3 张统计图
 - [ ] `scripts/pack_dataset.py` 完成
 - [ ] `data/yolo_dataset/` 完整结构就位
-- [ ] `configs/data.yaml` 完成（相对路径写法）
+- [ ] `configs/data.yaml` 完成（path 指向 `/content/yolo_dataset`）
 - [ ] `data/yolo_dataset/VERSION.txt` v1 指纹
-- [ ] **AutoDL 上 `/root/autodl-tmp/yolo_dataset/` 解压完毕，哈希校验通过**
-- [ ] **AutoDL 上 1 epoch smoke test 跑通 → 然后关机**
-- [ ] commit：`docs(loss): add loss and assigner notes` + `feat(data): build dataset v1 and cloud upload pipeline`
+- [ ] `data/yolo_dataset_v1.tar.gz` 已上传到 Google Drive `MyDrive/yolov8_learn/data/`
+- [ ] **Colab 内 `/content/yolo_dataset/` 解压完毕，哈希校验通过**
+- [ ] **Colab 上 1 epoch smoke test 跑通，结果写入 Drive**
+- [ ] commit：`docs(loss): add loss and assigner notes` + `feat(data): build dataset v1 and drive upload pipeline`
 
 ## 风险与对策
 
@@ -324,8 +333,9 @@ yolo train data=configs/data.yaml model=yolov8n.pt epochs=1 imgsz=640 batch=8 de
 ## 与 Week 4 的衔接
 
 Week 3 结束时手上有：
-- `configs/data.yaml`
+- `configs/data.yaml`（路径写 `/content/yolo_dataset`，适用 Colab）
 - `data/yolo_dataset/` v1 冻结
+- Drive 上 `data/yolo_dataset_v1.tar.gz` 就位
 - 类别分布数据 → Week 4 可以决定要不要 `class_weights` 或 `imbalanced sampler`
 
-**Week 4 第一天就能直接跑 `yolo train data=configs/data.yaml model=yolov8n.pt epochs=50`**。
+**Week 4 打开 Colab，挂 Drive，解压数据集（约 2 分钟），第一个 training cell 就能直接跑**。

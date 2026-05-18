@@ -9,11 +9,10 @@ YOLOv8 systematic learning project — 6-week dual-track (theory + hands-on) cov
 ## Commands
 
 ```bash
-# Virtual environment (uv)
-uv venv --python 3.12 && source .venv/bin/activate
-uv sync                                          # install deps
-uv add <pkg>                                     # add dependency
-uv add --dev <pkg>                               # add dev dependency
+# Virtual environment
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt                  # install deps
+pip install <pkg> && pip freeze > requirements.txt  # add + pin dependency
 
 # Run main script
 python main.py
@@ -52,8 +51,8 @@ tests/          # test scripts
 
 ## Key Constraints
 
-- **Python version**: Must be 3.11 or 3.12. The current `pyproject.toml` has `>=3.14` which is incompatible with torch/ultralytics — this is Week 0's first task.
-- **Package manager**: `uv` only.
+- **Python version**: Must be 3.11 or 3.12 (torch/ultralytics compatibility).
+- **Package manager**: `pip` + `requirements.txt` (standard venv).
 - **Commits**: Conventional Commits in English.
 - **AutoDL rule**: All data/weights/runs go to `/root/autodl-tmp/` (persistent). System disk `/root/` is wiped on shutdown. Always append `os.system("shutdown -h now")` to training scripts.
 - **TRT rule**: Never copy `.engine` files between machines. Always build on the deployment GPU.
@@ -61,4 +60,4 @@ tests/          # test scripts
 
 ## Current State
 
-The project was initialized with `uv init` and is at Week 0. The `pyproject.toml` needs its Python constraint fixed, the `.venv` needs rebuilding, and the directory skeleton needs creation. All detailed weekly plans live in `docs/plans/`.
+The project is at Week 0. The `.venv` and directory skeleton need creation. All detailed weekly plans live in `docs/plans/`.

@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(rm /home/ksufer/My_data/Superman/my_projects/learning_projects/yolov8_learn/pyproject.toml)"
+    ],
+    "additionalDirectories": [
+      "/home/ksufer/My_data/Superman/my_projects/learning_projects/yolov8_learn"
+    ]
+  }
+}

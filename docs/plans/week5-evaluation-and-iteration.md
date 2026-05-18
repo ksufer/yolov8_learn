@@ -13,18 +13,18 @@
 
 ## 费用预算
 
-| 项 | 单价 | 数量 | 小计 |
-|---|------|------|------|
-| baseline（已在 Week 4 花） | - | - | ~10 元 |
-| exp1-3 模型尺寸对比（s/m，~1.5h/组） | 7 元/h | 3 组 | ~30 元 |
-| exp4-5 超参对比（~1.5h/组） | 7 元/h | 2 组 | ~20 元 |
-| exp6 v2 数据集 | 7 元/h | 1 组 | ~10 元 |
-| **本周合计** | | | **~60 元** |
+| 项 | 平台 | 费用 |
+|---|------|------|
+| baseline（已在 Week 4 完成） | Colab T4 | ¥0 |
+| exp1-3 模型尺寸对比（n/s，~1.5h/组） | Colab T4 | ¥0 |
+| exp4-5 超参对比（~1.5h/组） | Colab T4 | ¥0 |
+| exp6 v2 数据集 | Colab T4 | ¥0 |
+| **本周合计** | | **¥0** |
 
 **控制要点**：
-- 每组实验必跑 `shutdown -h now`
-- 同一时段批量跑（避免反复开/关机的等待时间也在计费）
-- 若某组明显发散，**立刻 Ctrl+C 杀掉**，不要硬撑 50 epoch
+- 所有实验写在同一 notebook（`notebooks/week5_experiments.ipynb`），同一 Colab session 内串行跑，节省 session 启动时间
+- 每组实验的 `project` 路径写 Drive，checkpoint 自动持久化
+- 若某组明显发散，**中断该 cell，直接跑下一组**，无需担心费用
 
 ## 时间预算
 
@@ -107,7 +107,7 @@
 1. **冻结数据集 v1**——所有对比实验用同一份 `data.yaml` 和同一份 split
 2. **固定随机种子**（`seed=42`）
 3. **统一 epoch**（建议都 50）
-4. **统一硬件**（**同一型号 AutoDL 实例**，建议全程 A100 40GB）
+4. **统一硬件**（同一 Colab 账号下的 T4，不要混用不同账号）
 5. **统一 imgsz**（建议都 640）
 6. **wandb project 固定为 `yolov8-defect-w5`**，每个实验 name 用 `exp1`/`exp2`...
 
@@ -115,73 +115,101 @@
 
 每组实验跑完后立刻填进 `docs/experiments.md`，**不要堆到周末再补**。
 
-### ★ AutoDL 多实验工作流
+### ★ Colab 多实验工作流
 
-为了不浪费机时（开关机 + 镜像拉取要几分钟），**批量跑** 比 一组一组跑划算。
+所有实验写在 `notebooks/week5_experiments.ipynb` 中，**同一 session 内顺序执行**，避免重复挂载 Drive 和安装依赖。
 
-#### 串行批跑脚本 `scripts/run_experiments.sh`
+#### Notebook 结构（week5_experiments.ipynb）
 
-```bash
-#!/bin/bash
-# Run multiple experiments sequentially on AutoDL, then shutdown.
-set -e
-cd /root/autodl-tmp/yolov8_learn
-source .venv/bin/activate
-source /etc/network_turbo
+```python
+# ── Cell 1：挂载 Drive + 安装依赖（每次 session 只跑一次）────────────
+from google.colab import drive, userdata
+drive.mount('/content/drive')
+import os
+os.environ['WANDB_API_KEY'] = userdata.get('WANDB_API_KEY')
+!pip install -q ultralytics wandb
 
-python scripts/train_exp.py --exp exp1 --model yolov8s.pt --lr 0.01
-python scripts/train_exp.py --exp exp2 --model yolov8m.pt --lr 0.01
-python scripts/train_exp.py --exp exp3 --model yolov8s.pt --lr 0.005
+DRIVE_ROOT = '/content/drive/MyDrive/yolov8_learn'
 
-# 全部跑完关机
-shutdown -h now
+# ── Cell 2：解压数据集（已有则跳过）────────────────────────────────
+if not os.path.exists('/content/yolo_dataset'):
+    !tar -xzf {DRIVE_ROOT}/data/yolo_dataset_v1.tar.gz -C /content/
 ```
 
-启动：
+```python
+# ── Cell 3~8：各实验 cell（每组一个 cell，可单独重跑）────────────────
+# 通用训练函数
+from ultralytics import YOLO
 
-```bash
-tmux new -s exp -d "bash scripts/run_experiments.sh > /root/autodl-tmp/exp.log 2>&1"
+def run_exp(name, model_name, lr=0.01, batch=16, extra_kwargs=None):
+    """Run one experiment, saving checkpoints to Drive."""
+    extra_kwargs = extra_kwargs or {}
+    last_pt = f'{DRIVE_ROOT}/runs/{name}/weights/last.pt'
+    resume = os.path.exists(last_pt)
+    model = YOLO(last_pt if resume else model_name)
+    model.train(
+        data='/content/yolo_dataset/data.yaml',
+        epochs=50,
+        imgsz=640,
+        batch=batch,
+        lr0=lr,
+        device=0,
+        patience=20,
+        save_period=5,
+        project=f'{DRIVE_ROOT}/runs',
+        name=name,
+        resume=resume,
+        seed=42,
+        deterministic=True,
+        **extra_kwargs,
+    )
+    print(f"[{name}] Done. Weights in Drive.")
+
+# exp1
+run_exp('exp1', 'yolov8s.pt', lr=0.01)
 ```
 
-退出 tmux，本地 wandb 看进度，到点回来取结果。
+```python
+# exp2（yolov8m，batch 需降到 8 避免 T4 OOM）
+run_exp('exp2', 'yolov8m.pt', lr=0.01, batch=8)
+```
 
-#### 中途监控
-
-随时 SSH 进去看：
-
-```bash
-tmux attach -t exp     # 进 tmux 看实时
-tail -f /root/autodl-tmp/exp.log
-nvidia-smi             # GPU 用率
+```python
+# exp3 ~ exp6（以此类推）
+run_exp('exp3', 'yolov8s.pt', lr=0.005)
+run_exp('exp4', 'yolov8s.pt', lr=0.01, extra_kwargs={'mixup': 0.1})
+run_exp('exp5', 'yolov8s.pt', lr=0.01)   # 类别权重在 data.yaml 里配
 ```
 
 #### 实验结果同步回本地
 
 ```bash
-# 全部跑完后，本地一次性拉回所有 runs
-rsync -avzP -e "ssh -p <PORT>" \
-  root@<HOST>:/root/autodl-tmp/runs/detect/ \
-  ./runs/detect/
+# 用 rclone 一次性拉回所有 runs
+rclone copy gdrive:yolov8_learn/runs/detect/ ./runs/detect/
 ```
 
 ### 实验矩阵（6 组）
 
-| Exp ID | Model | Data | LR | 增强 | 备注 |
-|--------|-------|------|----|----|------|
-| exp1 | yolov8s | v1 | 0.01 | 默认 | s 升级，对比 baseline |
-| exp2 | yolov8m | v1 | 0.01 | 默认 | m 升级 |
-| exp3 | yolov8s | v1 | 0.005 | 默认 | 小学习率 |
-| exp4 | yolov8s | v1 | 0.01 | mosaic+mixup0.1 | 强增强 |
-| exp5 | yolov8s | v1 | 0.01 | 默认 + 类别权重 | 处理长尾 |
-| exp6 | yolov8s | **v2** | 0.01 | 默认 | 补标后 |
+> 模型上限为 yolov8s（yolov8m T4 可跑但 batch 需降到 8，接受精度换显存的代价）。yolov8l/x T4 显存不足，不做。
+
+| Exp ID | Model | Data | LR | batch | 增强 | 备注 |
+|--------|-------|------|----|----|------|------|
+| exp1 | yolov8s | v1 | 0.01 | 16 | 默认 | s 升级，对比 baseline |
+| exp2 | yolov8m | v1 | 0.01 | 8 | 默认 | m 升级（T4 可跑，慢 ~2x） |
+| exp3 | yolov8s | v1 | 0.005 | 16 | 默认 | 小学习率 |
+| exp4 | yolov8s | v1 | 0.01 | 16 | mosaic+mixup0.1 | 强增强 |
+| exp5 | yolov8s | v1 | 0.01 | 16 | 默认 + 类别权重 | 处理长尾 |
+| exp6 | yolov8s | **v2** | 0.01 | 16 | 默认 | 补标后 |
 
 **v2 数据集**：D6 针对 exp1–5 共同的弱点类别补标 100–200 张（例如 `rust` 频繁误判 → 补 50 张 rust 正例 + 50 张 wire 负例）。
 
 ### 训练脚本通用化 `scripts/train_exp.py`
 
+本脚本保留用于本地运行（评估/debug）。Colab 训练直接在 notebook cell 中用 `run_exp()` 函数。
+
 ```python
 """
-Run one experiment.
+Run one experiment locally.
 
 Usage:
     python scripts/train_exp.py --exp exp1 --model yolov8s.pt --epochs 50 --lr 0.01
@@ -224,10 +252,10 @@ if __name__ == "__main__":
 ```markdown
 # Experiment Log
 
-| ID | Model | Data | LR | 增强 | Epochs | mAP@0.5 | mAP@0.5:0.95 | Precision | Recall | 备注 |
-|----|-------|------|----|----|--------|---------|--------------|-----------|--------|------|
-| baseline | yolov8n | v1 | 0.01 | def | 50 | … | … | … | … | Week 4 |
-| exp1 | yolov8s | v1 | 0.01 | def | 50 | … | … | … | … | s升级 |
+| ID | Model | Data | LR | batch | 增强 | Epochs | mAP@0.5 | mAP@0.5:0.95 | Precision | Recall | 平台 | 备注 |
+|----|-------|------|----|----|------|--------|---------|--------------|-----------|--------|------|------|
+| baseline | yolov8n | v1 | 0.01 | 16 | def | 50 | … | … | … | … | Colab T4 | Week 4 |
+| exp1 | yolov8s | v1 | 0.01 | 16 | def | 50 | … | … | … | … | Colab T4 | s升级 |
 | ... |
 ```
 
@@ -267,9 +295,10 @@ cp runs/detect/<best_exp>/results.png models/final/
 ## 输出物（DoD）
 
 - [ ] `docs/05-evaluation-and-tuning.md` 完成
-- [ ] `scripts/train_exp.py` 完成
-- [ ] `runs/detect/exp{1..6}/` 全部跑完
-- [ ] `docs/experiments.md` 表格填满
+- [ ] `notebooks/week5_experiments.ipynb` 完成（含 Drive 挂载 + 6 组实验 cell）
+- [ ] `scripts/train_exp.py` 完成（本地用）
+- [ ] Drive 内 `runs/detect/exp{1..6}/` 全部跑完，已同步回本地
+- [ ] `docs/experiments.md` 表格填满（含平台列和费用列）
 - [ ] `data/yolo_dataset/VERSION_v2.txt` 冻结 v2
 - [ ] `models/final/best_final.pt` 锁定
 - [ ] `docs/05-final-report.md`：选定的最终模型 + 选择理由 + 已知短板
@@ -280,24 +309,23 @@ cp runs/detect/<best_exp>/results.png models/final/
 | 风险 | 对策 |
 |------|------|
 | 6 组实验跑不完 | 优先级砍掉 exp4/5；至少完成 exp1/2/6 |
-| AutoDL 费用超预算 | 砍实验数 + 减 epoch（30 即可）；用 4090 替代 A100 |
+| Colab 当日计算单元耗尽 | 次日继续；notebook resume 自动续跑，不浪费已跑进度 |
 | 实验数字波动大（同一配置跑两次差很多） | 检查是否真的固定了 `seed=42` 和 `deterministic=True` |
-| AutoDL 训完忘关机 | `run_experiments.sh` 末尾必须 `shutdown -h now` |
-| AutoDL 实例当前型号没货 | 切换到同档替代（A100 → A800 / 4090×2）；wandb 数据可继续追加 |
+| T4 显存不足（yolov8m OOM） | 把 batch 从 8 再降到 4；若仍 OOM 放弃 exp2 |
+| session 断连导致实验中断 | 正常，重新打开 notebook 从 Cell 1 跑，断点 resume 继续 |
 | v2 数据集补标后整体掉点 | 100% 不要慌；查 v2 是否引入标签噪声；不行就回滚到 v1 |
-| best_final.pt 太大不能 commit | 用 Git LFS 或者只 commit `model_card.md`（写模型版本+下载链接） |
+| best_final.pt 太大不能 commit | 用 Git LFS 或者只 commit `model_card.md`（写 Drive 下载链接） |
 
 ## 与 Week 6 的衔接
 
 Week 5 锁定的 `best_final.pt` 是 Week 6 的部署对象。
 
-**强烈建议 D7 末尾**在 **Homelab 本地**做一次：
+**强烈建议 D7 末尾**在 **Homelab 本地**做一次（`best_final.pt` 已从 Drive 同步回本地）：
 
 ```bash
-# best_final.pt 必须已经从 AutoDL 同步回本地
 yolo export model=models/final/best_final.pt format=onnx imgsz=640
 ```
 
 把 `best_final.onnx` 也存到 `models/final/`，Week 6 第一天直接进 TensorRT 转换（本地构建 engine）。
 
-> **再次强调**：engine 永远在 Homelab 本地容器内构建，不要在 AutoDL 上转 engine 拿回来用。
+> **再次强调**：engine 永远在 Homelab 本地容器内构建，不要在 Colab 上转 engine 拿回来用。

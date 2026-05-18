@@ -6,19 +6,19 @@
 
 - **理论**：能讲清楚 PyTorch → ONNX → TensorRT 的导出链路，FP16/INT8 量化原理与代价，NMS 后处理在不同后端的差异，ONNXRuntime-GPU vs TensorRT vs Triton 的选型考量。
 - **项目**：
-  1. 把 Week 5 锁定的 `best_final.pt`（已从 AutoDL 同步回本地）→ 在 **Homelab 本地** 导出 `best.onnx` → 在 **Homelab 本地容器内**构建 `best.engine`（TensorRT FP16）
+  1. 把 Week 5 锁定的 `best_final.pt`（已从 Google Drive 同步回本地）→ 在 **Homelab 本地** 导出 `best.onnx` → 在 **Homelab 本地容器内**构建 `best.engine`（TensorRT FP16）
   2. 用 FastAPI 暴露 `POST /detect` + `GET /health`，请求图片返回 `{boxes, scores, classes}`
   3. 用多阶段 Dockerfile + docker-compose（接 homelab 的 `proxy_net`）打包
   4. Benchmark：CPU vs ONNX vs TensorRT 的 FPS / P99 延迟
 - **交付**：在 homelab 上 `docker compose up -d` 一键启动，外部能通过反代访问。
 
-## 架构总览（云训-本部）
+## 架构总览（Colab 训练-本地部署）
 
 ```
-[AutoDL A100]                     [Homelab GPU]
+[Google Colab T4]                  [Homelab GPU]
    ├─ 训练完毕                          │
-   ├─ ONNX export 可选验证            │
-   └─ best_final.pt ─── rsync ────→ models/final/best_final.pt
+   ├─ checkpoint 写 Drive              │
+   └─ best_final.pt ─── Drive ───→ models/final/best_final.pt
                                        │
                                        ├─ yolo export → best_final.onnx
                                        ├─ docker run trtexec → best_final.engine
@@ -30,7 +30,7 @@
 ```
 
 **关键决策已锁定**：
-- 训练：AutoDL（费用约 60–100 元跑完整个项目）
+- 训练：Colab T4 免费（费用 ¥0）
 - 推理 engine 构建：**Homelab 本地**（CUDA/驱动/SM 必须匹配部署机）
 - 服务部署：**Homelab GPU + Docker Compose + proxy_net**
 
@@ -46,7 +46,7 @@
 | D6 | 项目：在 Homelab 部署 + 反代验证 | 2h | Homelab |
 | D7 | 项目：Benchmark + 写 docs/06 + 最终 commit | 2.5h | Homelab |
 
-> 本周 **0 云端费用**——所有操作在 Homelab 完成。AutoDL 实例保持关机。
+> 本周 **0 云端费用**——所有操作在 Homelab 完成。
 
 ## 理论模块（产出 `docs/06-deployment.md`）
 
@@ -123,7 +123,7 @@ YOLOv8 原始输出 `(B, 4+nc, 8400)` 含 8400 个候选框，必须 NMS：
 ### 0. 模型构建流程（Homelab 本地，D3 完成）
 
 ```bash
-# 步骤 A：确认从 AutoDL 同步回来的权重在位
+# 步骤 A：确认从 Google Drive 同步回来的权重在位
 ls models/final/best_final.pt
 
 # 步骤 B：本地导出 ONNX（不依赖 GPU）
@@ -292,14 +292,13 @@ async def detect(file: UploadFile = File(...)) -> DetectResponse:
 FROM python:3.12-slim AS builder
 ENV PIP_NO_CACHE_DIR=1
 WORKDIR /build
-COPY pyproject.toml uv.lock ./
-RUN pip install uv && uv venv /opt/venv && \
-    uv pip install --python /opt/venv/bin/python \
+COPY requirements.txt ./
+RUN pip install --target=/opt/venv \
       ultralytics opencv-python-headless onnxruntime-gpu fastapi uvicorn[standard] pydantic
 
 # ---- runtime ----
 FROM nvcr.io/nvidia/tensorrt:24.10-py3 AS runtime
-ENV PATH="/opt/venv/bin:$PATH" \
+ENV PYTHONPATH=/opt/venv \
     PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
@@ -308,7 +307,7 @@ COPY models/final/best_final.engine ./models/best_final.engine
 COPY models/final/best_final.onnx   ./models/best_final.onnx
 
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 ```
 
 ### 6. `deploy/docker-compose.yaml`（按 homelab 规范）
@@ -404,7 +403,7 @@ curl https://yolo.your-domain.local/health
 
 | 风险 | 对策 |
 |------|------|
-| **想偷懒从 AutoDL 把 engine 拷回来用** | **不行**。AutoDL（A100, sm_80）转的 engine 在 Homelab（4060/4090, sm_89）上加载会报 `Engine deserialization failed` 或 `Target GPU does not match`。永远在 Homelab 本地构建 engine |
+| **想偷懒从 Colab 把 engine 拷回来用** | **不行**。Colab T4（sm_75）转的 engine 在 Homelab（4060/4090, sm_89）上加载会报 `Engine deserialization failed` 或 `Target GPU does not match`。永远在 Homelab 本地构建 engine |
 | Week 4 TRT dry-run 已暴露的问题这周还没解决 | 降级到 ONNXRuntime-GPU；先把服务跑起来，TRT 留 V2 |
 | Dockerfile 镜像体积爆（>5GB） | 多阶段构建；运行时镜像不要装 ultralytics 训练依赖，只装 onnxruntime/tensorrt 推理需要的 |
 | 容器内 GPU 不可见 | 检查 `nvidia-container-toolkit` 安装；compose 文件里 `deploy.resources` 是 v2 写法（旧版用 `runtime: nvidia`） |

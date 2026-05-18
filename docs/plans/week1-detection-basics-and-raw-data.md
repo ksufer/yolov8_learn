@@ -138,6 +138,7 @@ yolo predict \
 ## 输出物（DoD）
 
 - [ ] `docs/01-detection-basics.md` 完成，包含定义/指标/演进/自测题
+- [ ] `notebooks/week1_detection_basics.ipynb` 完成（理论笔记 + 脚本演示）
 - [ ] `scripts/extract_frames.py` 能跑、有 `--help`
 - [ ] `scripts/dedup_phash.py` 能跑、有 `--help`
 - [ ] `data/raw/dedup/<设备类型>/` 至少 4 个目录就位，图片就位（git-ignore，不入库）

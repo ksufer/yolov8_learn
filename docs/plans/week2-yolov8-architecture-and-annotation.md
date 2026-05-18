@@ -146,6 +146,7 @@ mkdir -p ~/.x-anylabeling/models
 ## 输出物（DoD）
 
 - [ ] `docs/02-yolov8-architecture.md`（含手绘结构图截图或 mermaid）
+- [ ] `notebooks/week2_architecture.ipynb` 完成（架构理论 + 源码阅读笔记）
 - [ ] `docs/annotation-schema.md`（类别表 + 编号锁定）
 - [ ] `docs/annotation-guideline.md`（含正例/错例对照图）
 - [ ] X-AnyLabeling + SAM 在你机器上能用
