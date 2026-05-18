@@ -1,7 +1,9 @@
 {
   "permissions": {
     "allow": [
-      "Bash(rm /home/ksufer/My_data/Superman/my_projects/learning_projects/yolov8_learn/pyproject.toml)"
+      "Bash(rm /home/ksufer/My_data/Superman/my_projects/learning_projects/yolov8_learn/pyproject.toml)",
+      "WebSearch",
+      "Bash(python3 -c \"import json; json.load\\(open\\('/home/ksufer/My_data/Superman/my_projects/learning_projects/yolov8_learn/notebooks/week0_colab_setup.ipynb'\\)\\); print\\('JSON valid'\\)\")"
     ],
     "additionalDirectories": [
       "/home/ksufer/My_data/Superman/my_projects/learning_projects/yolov8_learn"
